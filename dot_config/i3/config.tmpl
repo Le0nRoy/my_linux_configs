@@ -85,15 +85,12 @@ exec --no-startup-id "[ ! -d ~/.config/i3/workspaces/state-$(uname -n) ] && i3-m
 exec --no-startup-id firefox
 exec --no-startup-id alacritty -e "$TMUX"
 
-{{ if eq .chezmoi.hostname "dragonlady" -}}
 #exec --no-startup-id quodlibet
-exec --no-startup-id Telegram 
+exec --no-startup-id qbittorrent
+exec --no-startup-id Telegram
 exec --no-startup-id "$HOME/bin/helper.bash todoist"
 ## Mail client
 exec --no-startup-id thunderbird
-{{ else if eq .chezmoi.hostname "dragoncave" -}}
-exec --no-startup-id qbittorrent
-{{ end -}}
 
 ## Status bar applets
 exec --no-startup-id "bash $HOME/bin/helper.bash polybar_start"
