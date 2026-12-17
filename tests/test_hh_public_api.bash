@@ -30,7 +30,7 @@ make_fakebin
 
 PTY_DRIVER="${REPO_ROOT}/tests/pty_drive.py"
 BASH_COMPLETION_ENTRY="/usr/share/bash-completion/bash_completion"
-WS1_FILE="workspace_1-$(uname -n).json"
+WS1_FILE="workspace_1.json"
 
 PUBLIC_FUNCS=(hh_colors hh_unar hh_tmux_restore hh_git_watch hh_git_cleanout
     hh_sshfsctl hh_gio_mount hh_gio_umount hh_upgrade_system hh_yay_no_cache
@@ -347,7 +347,7 @@ check_i3_restore() {
     expect_call "i3-msg [workspace 2; append_layout <HOME>/.config/i3/workspaces/${WS1_FILE}]"
 }
 def_case i3_restore_missing 'hh_i3_restore_ws 7'
-check_i3_restore_missing() { expect_status 1; expect_err "workspace_7-$(uname -n).json not found"; expect_no_calls; }
+check_i3_restore_missing() { expect_status 1; expect_err "workspace_7.json not found"; expect_no_calls; }
 setup_i3_restore_fails() { setup_i3_restore "$1"; fake_set "$1" i3-msg status 2; }
 def_case i3_restore_fails 'hh_i3_restore_ws 1'
 check_i3_restore_fails() { expect_status 1; expect_err "Error: i3-msg failed"; expect_out_empty; }

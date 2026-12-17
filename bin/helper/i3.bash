@@ -2,19 +2,11 @@
 # Helper i3 Module - i3 window manager utilities
 # Dependencies: i3-save-tree, i3-msg, jq
 #
-# Workspace files use the naming convention: workspace_<num>-<hostname>.json
-# in both the live dir and the chezmoi repo, matching the i3 config.tmpl.
-
-# Resolve hostname; fails loudly if empty so no file is written without a hostname
-_i3_get_host() {
-    local host
-    host="$(uname -n)" || return 1
-    if [[ -z "${host}" ]]; then
-        echo "Error: could not determine hostname (uname -n returned empty)" >&2
-        return 1
-    fi
-    echo "${host}"
-}
+# These helpers manage the default layouts shared by all hosts:
+# workspace_<num>.json in the chezmoi repo and its deployed copy in
+# ~/.config/i3/workspaces/, loaded by the i3 config.tmpl. The per-host
+# runtime state (~/.config/i3/workspaces/state-<host>/) belongs to
+# i3_workspaces.bash and is not touched here.
 
 # Validate workspace number (1-9)
 _i3_check_ws_num() {
@@ -37,7 +29,7 @@ _i3_clean_layout() {
 }
 
 # Save all active i3 workspaces to both the live config dir and the chezmoi repo.
-# Files in both locations: workspace_<num>-<host>.json
+# Files in both locations: workspace_<num>.json (shared by all hosts)
 #
 # Usage: hh_i3_save_chezmoi_ws
 hh_i3_save_chezmoi_ws() {
@@ -47,8 +39,8 @@ hh_i3_save_chezmoi_ws() {
         echo "Save all active i3 workspaces to both the live config dir and the chezmoi repo."
         echo ""
         echo "Output files (same name in both locations):"
-        echo "  ~/.config/i3/workspaces/workspace_<num>-<host>.json                          (live)"
-        echo "  ~/.local/share/chezmoi/dot_config/i3/workspaces/workspace_<num>-<host>.json  (repo)"
+        echo "  ~/.config/i3/workspaces/workspace_<num>.json                          (live)"
+        echo "  ~/.local/share/chezmoi/dot_config/i3/workspaces/workspace_<num>.json  (repo)"
         echo ""
         echo "Empty workspaces (no open windows) are skipped."
         return 0
@@ -56,8 +48,6 @@ hh_i3_save_chezmoi_ws() {
 
     local home_ws_dir="${HOME}/.config/i3/workspaces"
     local chezmoi_ws_dir="${HOME}/.local/share/chezmoi/dot_config/i3/workspaces"
-    local host
-    host="$(_i3_get_host)" || return 1
 
     local cmd
     for cmd in i3-save-tree i3-msg jq; do
@@ -90,7 +80,7 @@ hh_i3_save_chezmoi_ws() {
         local cleaned
         cleaned="$(echo "${raw}" | _i3_clean_layout)"
 
-        local filename="workspace_${ws_num}-${host}.json"
+        local filename="workspace_${ws_num}.json"
         echo "${cleaned}" > "${home_ws_dir}/${filename}"
         echo "${cleaned}" > "${chezmoi_ws_dir}/${filename}"
 
@@ -98,7 +88,7 @@ hh_i3_save_chezmoi_ws() {
         (( saved++ )) || true
     done
 
-    echo "Done. ${saved} workspace(s) saved for host '${host}'."
+    echo "Done. ${saved} workspace(s) saved."
     echo "You may want to review and fix the saved files."
 }
 
@@ -114,8 +104,8 @@ hh_i3_save_ws() {
         echo "  ws_num  Workspace number to save (1-9)"
         echo ""
         echo "Output files (same name in both locations):"
-        echo "  ~/.config/i3/workspaces/workspace_<num>-<host>.json                          (live)"
-        echo "  ~/.local/share/chezmoi/dot_config/i3/workspaces/workspace_<num>-<host>.json  (repo)"
+        echo "  ~/.config/i3/workspaces/workspace_<num>.json                          (live)"
+        echo "  ~/.local/share/chezmoi/dot_config/i3/workspaces/workspace_<num>.json  (repo)"
         return 0
     fi
 
@@ -124,8 +114,6 @@ hh_i3_save_ws() {
 
     local home_ws_dir="${HOME}/.config/i3/workspaces"
     local chezmoi_ws_dir="${HOME}/.local/share/chezmoi/dot_config/i3/workspaces"
-    local host
-    host="$(_i3_get_host)" || return 1
 
     mkdir -p "${home_ws_dir}" "${chezmoi_ws_dir}"
 
@@ -139,7 +127,7 @@ hh_i3_save_ws() {
     local cleaned
     cleaned="$(echo "${raw}" | _i3_clean_layout)"
 
-    local filename="workspace_${ws_num}-${host}.json"
+    local filename="workspace_${ws_num}.json"
     echo "${cleaned}" > "${home_ws_dir}/${filename}"
     echo "${cleaned}" > "${chezmoi_ws_dir}/${filename}"
 
@@ -149,7 +137,7 @@ hh_i3_save_ws() {
     echo "You may want to review and fix the saved file."
 }
 
-# Restore i3 workspace layout from a saved file.
+# Restore i3 workspace layout from a saved default layout file.
 # Usage: hh_i3_restore_ws <src_ws_num> [target_ws_num]
 #   src_ws_num    - workspace number whose saved file to load
 #   target_ws_num - workspace to restore into (defaults to src_ws_num)
@@ -163,7 +151,7 @@ hh_i3_restore_ws() {
         echo "  src_ws_num     Workspace number whose saved file to load (1-9)"
         echo "  target_ws_num  Workspace to restore into (default: same as src_ws_num)"
         echo ""
-        echo "Reads from: ~/.config/i3/workspaces/workspace_<src_ws_num>-<host>.json"
+        echo "Reads from: ~/.config/i3/workspaces/workspace_<src_ws_num>.json"
         return 0
     fi
 
@@ -172,9 +160,7 @@ hh_i3_restore_ws() {
     _i3_check_ws_num "${src_num}" || return 1
     _i3_check_ws_num "${target_num}" || return 1
 
-    local host
-    host="$(_i3_get_host)" || return 1
-    local ws_path="${HOME}/.config/i3/workspaces/workspace_${src_num}-${host}.json"
+    local ws_path="${HOME}/.config/i3/workspaces/workspace_${src_num}.json"
     if [[ ! -f "${ws_path}" ]]; then
         echo "Error: ${ws_path} not found" >&2
         return 1

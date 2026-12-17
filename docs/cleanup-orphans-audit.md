@@ -755,7 +755,7 @@ added by hand.
 | 146 | `bin/helper/firefox.bash:101` | `_ff_profile_picker` | helper-module private | bin/executable_helper.bash:217 |
 | 147 | `bin/helper/firefox.bash:225` | `_ff_open_link` | helper-module private | bin/executable_helper.bash:215 |
 | 148 | `bin/helper/git.bash:5` | `hh_git_cleanout` | public hh_ implementation | — |
-| 149 | `bin/helper/i3.bash:9` | `_i3_get_host` | helper-module private | bin/helper/i3.bash:60,128,176 |
+| 149 | `bin/helper/i3.bash:9` | `_i3_get_host` | Removed after the audit: default layouts are host-independent | — |
 | 150 | `bin/helper/i3.bash:20` | `_i3_check_ws_num` | helper-module private | bin/helper/i3.bash:123,172,173 |
 | 151 | `bin/helper/i3.bash:28` | `_i3_clean_layout` | helper-module private | bin/helper/i3.bash:91,140 |
 | 152 | `bin/helper/i3.bash:43` | `hh_i3_save_chezmoi_ws` | public hh_ implementation | bin/helper/bash_exec.zsh:78 |
