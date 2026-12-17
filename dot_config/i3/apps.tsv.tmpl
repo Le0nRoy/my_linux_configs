@@ -1,0 +1,14 @@
+# Session apps: started at i3 startup and by `i3_workspaces.bash restore-live`
+# ($mod+Ctrl+r) when no window's class matches their regex. Rendered per host
+# by chezmoi from dot_config/i3/apps.tsv.tmpl.
+#
+# Format: <window class regex (jq/Oniguruma, like i3's PCRE)><TAB><command>
+# The command runs through i3 `exec --no-startup-id` (sh -c), as in the config.
+(?i)^firefox$	firefox
+(?i)^alacritty$	alacritty -e "bash $HOME/bin/helper.bash tmux_session"
+{{ if eq .chezmoi.hostname "dragoncave" -}}
+(?i)^qbittorrent$	qbittorrent
+{{ end -}}
+(?i)telegram	Telegram
+(?i)^todoist$	$HOME/bin/helper.bash todoist
+(?i)thunderbird	thunderbird

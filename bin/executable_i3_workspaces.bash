@@ -1,12 +1,36 @@
 #!/bin/bash
-# Save / restore i3 workspace layouts across sessions.
-# Called from i3 shutdown/reboot bindings (save) and i3 startup (restore).
-# Uses i3-save-tree + append_layout (built-in). Placeholder windows are
-# swallowed by real apps launched from i3 exec lines.
+# Save / restore i3 workspace layouts and start the session apps.
+#
+#   save          i3-save-tree every workspace into the per-host state dir
+#                 (system mode reboot/poweroff keys)
+#   restore       i3 startup: append the saved layouts, or the shared default
+#                 layouts when this host has none; the apps started next fill
+#                 the placeholders
+#   start         start every app of ~/.config/i3/apps.tsv whose class regex
+#                 matches no window in the tree
+#
+# Uses i3-save-tree + append_layout (built-in) and jq.
 
 set -euo pipefail
 
-STATE_DIR="${HOME}/.config/i3/workspaces/state-$(uname -n)"
+LAYOUT_DIR="${HOME}/.config/i3/workspaces"
+STATE_DIR="${LAYOUT_DIR}/state-$(uname -n)"
+APPS_FILE="${HOME}/.config/i3/apps.tsv"
+
+# Shared jq definitions over the get_tree reply.
+#   windows       containers holding an X window
+# shellcheck disable=SC2016  # a jq program: $vars are jq's, not the shell's
+JQ_DEFS='
+def windows: .. | objects | select((.window // 0) > 0);
+'
+
+warn() { printf '%s: %s\n' "${0##*/}" "$*" >&2; }
+
+# i3 command-string quoting: i3 unescapes \" and \\ inside "...".
+i3_quote() {
+    local s="${1//\\/\\\\}"
+    printf '"%s"' "${s//\"/\\\"}"
+}
 
 # Titles are only needed to tell apart windows of the same class. A lone
 # window's title (unread counters, timers, page names) changes between
@@ -67,20 +91,61 @@ save_all() {
     fi
 }
 
-restore_all() {
-    [[ -d "${STATE_DIR}" ]] || return 0
-    local f hex_name ws
+# Print "<workspace><TAB><layout file>" for every layout to restore: this
+# host's saved state (hex-encoded names), or else the shared defaults
+# (workspace_<name>.json, deployed by chezmoi).
+layout_files() {
+    local f name found=0
     for f in "${STATE_DIR}"/workspace_*.json; do
         [[ -f "${f}" ]] || continue
-        hex_name=$(basename "${f}" .json | sed 's/^workspace_//')
-        ws=$(printf '%s' "${hex_name}" | xxd -r -p)
-        i3-msg "workspace ${ws}; append_layout ${f}" &>/dev/null || true
+        name=$(basename "${f}" .json | sed 's/^workspace_//' | xxd -r -p)
+        printf '%s\t%s\n' "${name}" "${f}"
+        found=1
     done
+    (( found )) && return 0
+    for f in "${LAYOUT_DIR}"/workspace_*.json; do
+        [[ -f "${f}" ]] || continue
+        name=$(basename "${f}" .json)
+        printf '%s\t%s\n' "${name#workspace_}" "${f}"
+    done
+}
+
+restore_all() {
+    local ws f
+    while IFS=$'\t' read -r ws f; do
+        i3-msg "workspace $(i3_quote "${ws}"); append_layout $(i3_quote "${f}")" &>/dev/null || true
+    done < <(layout_files)
     i3-msg 'workspace 1' &>/dev/null || true
 }
 
+# Start each app of APPS_FILE ("<class regex><TAB><command>" per line, #
+# comments) whose regex matches the class of no window in the tree.
+start_missing_apps() {
+    if [[ ! -r "${APPS_FILE}" ]]; then
+        warn "app list ${APPS_FILE} not found (deployed by chezmoi)"
+        return 1
+    fi
+    local classes regex cmd found
+    classes=$(i3-msg -t get_tree | jq -c "${JQ_DEFS}"'[windows | .window_properties.class // empty]')
+    while IFS=$'\t' read -r regex cmd || [[ -n "${regex}" ]]; do
+        [[ -z "${regex}" || "${regex}" == \#* ]] && continue
+        if [[ -z "${cmd}" ]]; then
+            warn "${APPS_FILE}: no command after the tab for '${regex}'"
+            continue
+        fi
+        if ! found=$(jq -n --argjson c "${classes}" --arg re "${regex}" \
+                'any($c[]; test($re))' 2>/dev/null); then
+            warn "${APPS_FILE}: invalid class regex '${regex}'"
+            continue
+        fi
+        [[ "${found}" == true ]] && continue
+        i3-msg "exec --no-startup-id $(i3_quote "${cmd}")" > /dev/null || warn "starting '${cmd}' failed"
+    done < "${APPS_FILE}"
+}
+
 case "${1:-}" in
-    save)    save_all ;;
-    restore) restore_all ;;
-    *) echo "Usage: ${0##*/} save|restore" >&2; exit 1 ;;
+    save)         save_all ;;
+    restore)      restore_all ;;
+    start)        start_missing_apps ;;
+    *) echo "Usage: ${0##*/} save|restore|start" >&2; exit 1 ;;
 esac
