@@ -351,7 +351,9 @@ for_window [class="(?i)slack"] sticky enable floating enable resize set 500 600
 for_window [class="(?i)slack" title="\(Canvas\)"] floating enable resize set 1200 900
 for_window [class="(?i)slack" title="\(List\)"] floating enable resize set 1200 900
 
-for_window [class="keepassxc|KeePassXC"] floating enable resize set 1550 850
+## KeePassXC: float at the geometry xprop reports for its main window
+## (user-specified 248,167 919x675; program minimum size 800x500)
+for_window [class="(?i)^keepassxc$"] floating enable, resize set 919 px 675 px, move position 248 px 167 px
 for_window [class="(?i)pavucontrol"] floating enable resize set 900 900
 for_window [class="(?i)easyeffects"] floating enable resize set 900 900
 for_window [class="(?i)blueman-manager"] floating enable resize set 900 600
