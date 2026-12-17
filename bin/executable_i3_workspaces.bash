@@ -62,7 +62,7 @@ save_all() {
     if (( ${#saved[@]} )); then
         mv "${new_dir}" "${STATE_DIR}"
     else
-        # Nothing to restore: let i3 fall back to the static per-host layout
+        # Nothing to restore: let i3 fall back to the shared default layout
         rmdir "${new_dir}"
     fi
 }

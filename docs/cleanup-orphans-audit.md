@@ -258,8 +258,7 @@ its application is removed, but its config does not fail.
 |--------|----------------------|-------|----------------|
 | `dot_config/i3/config.tmpl:289-314` (`assign`) | slack, job_navigator, thunderbird, zoom, jetbrains-studio / `jetbrains-.+`, Android Emulator, Arduino IDE, alacritty, quodlibet, Telegram, firefox, todoist, discord, joplin, steam, minecraft-launcher, chromium, opera | Linux | Retain. Telegram/Todoist/Joplin/Discord/JetBrains rules stay as other-host support until B/G; Steam/Minecraft/IDE rules are protected |
 | `dot_config/i3/config.tmpl:318-367` (`for_window`) | dialog/notification types, peek, firefox, alsamixer, nvidia-settings, telegram-desktop, thunderbird, flameshot, steam, virtualbox, galculator, Android Emulator, zoom, gthumb, okular, slack, keepassxc, pavucontrol, easyeffects (added by #70), blueman-manager, iwgtk, matplotlib, picture-in-picture | Linux | Retain; G may report rules whose application is gone |
-| `dot_config/i3/workspaces/workspace_4-dragonlady.json:91-144` | Telegram, Todoist, Joplin swallow criteria (consumed by `append_layout`, A3) | Linux; dragonlady | Retain until B/G decides |
-| `dot_config/i3/workspaces/workspace_4-dragoncave.json` | Layout swallow criteria | Linux; dragoncave | Retain |
+| `dot_config/i3/workspaces/workspace_4.json:91-144` | Telegram, Todoist, Joplin swallow criteria (consumed by `append_layout`, A3) | Linux; both hosts (shared default, formerly `workspace_4-dragonlady.json`; `workspace_4-dragoncave.json` was dropped) | Retain until B/G decides |
 | `dot_config/private_mimeapps.list:1-48` | Desktop IDs `org.telegram.desktop`, `firefox`, `org.kde.okular`, `userapp-Thunderbird-*`, `discord-402572971681644545`, `pcmanfm`, `org.gnome.gThumb`, `feh`, `jetbrains-toolbox`, `claude-code-url-handler`, `libreoffice-startcenter` | Linux | Retain. Only `firefox.desktop` is tracked here (A59); the other `.desktop` files come from packages. A missing desktop file makes XDG skip the handler |
 
 ### 3.4 Declarative configuration (no standalone executable requirement)
@@ -560,7 +559,7 @@ issue is part of this package. Item 1 was later fixed outside this package (note
 **Session B (owner-controlled application removal):** Telegram, Todoist,
 Joplin, Discord, WebStorm and JetBrains Toolbox are approved for later
 owner-controlled host removal. Their repository references (A7, A8, §3.3
-rules, MIME IDs, `workspace_4-dragonlady.json`) stay in the tree as
+rules, MIME IDs, `workspace_4.json`) stay in the tree as
 other-host support. KeePassXC, Steam/game, project, shared data, unrelated
 IDEs and the excluded Cursor scope are protected. **No row in this report
 approves any removal or execution.**
@@ -925,8 +924,8 @@ and `.claude/skills/` Markdown.
 | 73 | `dot_config/dunst/dunstrc` | dunst config | G1 A61 | 2026-06-03 f0fdcb3 |
 | 74 | `dot_config/environment.d/create_rclone-bisync.conf` | create_ env file (rclone-bisync.conf) | G2 BISYNC_* variables; EnvironmentFile of 8 rclone units | 2026-09-25 c86e029 |
 | 75 | `dot_config/i3/config.tmpl` | i3 config (template) | G1 associations A1–A32, window rules §3.3 | 2026-10-31 bd8ac4e |
-| 76 | `dot_config/i3/workspaces/workspace_4-dragoncave.json` | i3 append_layout JSON | G1 non-executing (§3.3) | 2026-06-03 f0fdcb3 |
-| 77 | `dot_config/i3/workspaces/workspace_4-dragonlady.json` | i3 append_layout JSON | G1 non-executing (§3.3) | 2026-09-04 aab096d |
+| 76 | `dot_config/i3/workspaces/workspace_4-dragoncave.json` | Removed after the audit: both hosts share `workspace_4.json` | — | 2026-06-03 f0fdcb3 |
+| 77 | `dot_config/i3/workspaces/workspace_4.json` (audited as `workspace_4-dragonlady.json`) | i3 append_layout JSON | G1 non-executing (§3.3) | 2026-09-04 aab096d |
 | 78 | `dot_config/keepassxc/modify_keepassxc.ini` | chezmoi modify_ script (python3), KeePassXC protected | G1 A67; gated by .chezmoiignore on existing keepassxc.ini | 2026-09-23 900106a |
 | 79 | `dot_config/libinput-gestures.conf` | libinput-gestures config | G1 A62 | 2026-10-03 e020f24 |
 | 80 | `dot_config/polybar/config-dragoncave.ini` | polybar per-host include | G1 declarative; consumed via include-file config.ini.tmpl:19 | 2026-06-03 f0fdcb3 |

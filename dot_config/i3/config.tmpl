@@ -77,13 +77,10 @@ exec_always --no-startup-id $SET_EN_RU_LAYOUT
 ## Set background picture
 exec_always --no-startup-id "bash $HOME/bin/helper.bash set_background"
 ## Restore workspace layouts saved on last shutdown/reboot. Falls back to
-## static per-host defaults for workspace 4 when no saved state exists yet.
+## the shared default layout for workspace 4 when this host has no saved
+## state yet (the state dir is per host, the default layout is not).
 exec --no-startup-id "bash $HOME/bin/i3_workspaces.bash restore"
-{{ if eq .chezmoi.hostname "dragonlady" -}}
-exec --no-startup-id "[ ! -d ~/.config/i3/workspaces/state-$(uname -n) ] && i3-msg 'workspace 4; append_layout ~/.config/i3/workspaces/workspace_4-dragonlady.json'; focus child"
-{{ else if eq .chezmoi.hostname "dragoncave" -}}
-exec --no-startup-id "[ ! -d ~/.config/i3/workspaces/state-$(uname -n) ] && i3-msg 'workspace 4; append_layout ~/.config/i3/workspaces/workspace_4-dragoncave.json'; focus child"
-{{ end -}}
+exec --no-startup-id "[ ! -d ~/.config/i3/workspaces/state-$(uname -n) ] && i3-msg 'workspace 4; append_layout ~/.config/i3/workspaces/workspace_4.json; focus child'"
 ## Start applications for workspaces
 exec --no-startup-id firefox
 exec --no-startup-id alacritty -e "$TMUX"
