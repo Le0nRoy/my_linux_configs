@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Behaviour of bin/executable_i3_workspaces.bash: restore (i3 startup) and
-# start (missing-app detection).
+# Behaviour of bin/executable_i3_workspaces.bash: restore (i3 startup),
+# start (missing-app detection), restore-live (lock, unmap/append/map,
+# cross-workspace windows, delayed placeholder cleanup) and cleanup
+# (placeholder selection).
 #
-# Every run uses `env -i`, a sandbox HOME and a fake `i3-msg` first on PATH
-# (as tests/lib/shell_fixture.bash does), with real jq and xxd. The fake
-# answers `-t get_tree` / `-t get_workspaces` from JSON files and logs every
-# command. No i3 or X server is
+# Every run uses `env -i`, a sandbox HOME and fake `i3-msg` / `xdotool` first
+# on PATH (as tests/lib/shell_fixture.bash does), with real jq, flock and
+# xxd. The fake i3-msg answers `-t get_tree` / `-t get_workspaces` from JSON
+# files and logs every command; xdotool only logs. No i3 or X server is
 # reached. The app-list cases render dot_config/i3/apps.tsv.tmpl with
 # `chezmoi execute-template` (nothing is applied).
 #
@@ -70,8 +72,10 @@ APPS_PLAIN="$(printf '%s\t%s\n' \
     '(?i)thunderbird' 'thunderbird' \
     '(?i)^qbittorrent$' 'qbittorrent')"
 
-# make_sandbox <prefix>: fresh dir with bin/ (fake i3-msg), home/, run/,
+# make_sandbox <prefix>: fresh dir with bin/ (fakes), home/, run/,
 # tree.json, workspaces.json and an empty calls.log. Prints the dir.
+# Flag files: fail_append (append_layout fails, exit 2), term_on_append
+# (append_layout sends SIGTERM to the script, as if it were killed).
 make_sandbox() {
     local sb
     sb="$(make_test_dir "$1")" || return 1
@@ -81,7 +85,7 @@ make_sandbox() {
     : > "${sb}/calls.log"
     cat > "${sb}/bin/i3-msg" << EOF || return 1
 #!${BASH}
-# Queries answer from files and are not logged.
+# Queries answer from files and are not logged (restore-live polls them).
 if [[ "\$1" == -t ]]; then
     case "\$2" in
         get_tree) cat "${sb}/tree.json" ;;
@@ -91,9 +95,20 @@ if [[ "\$1" == -t ]]; then
     exit 0
 fi
 printf 'i3-msg %s\n' "\$*" >> "${sb}/calls.log"
+if [[ "\$*" == *append_layout* ]]; then
+    if [[ -e "${sb}/term_on_append" ]]; then kill -TERM "\${PPID}"; sleep 0.2; fi
+    if [[ -e "${sb}/fail_append" ]]; then
+        echo '[{"success":false,"error":"fake append failure"}]'
+        exit 2
+    fi
+fi
 echo '[{"success":true}]'
 EOF
-    chmod +x "${sb}/bin/i3-msg" || return 1
+    cat > "${sb}/bin/xdotool" << EOF || return 1
+#!${BASH}
+printf 'xdotool %s\n' "\$*" >> "${sb}/calls.log"
+EOF
+    chmod +x "${sb}/bin/i3-msg" "${sb}/bin/xdotool" || return 1
     printf '%s\n' "${sb}"
 }
 
@@ -108,7 +123,57 @@ run_script() {
 
 state_dir() { printf '%s\n' "$1/home/.config/i3/workspaces/state-${HOSTNAME_NOW}"; }
 
+# line_of <file> <exact line>: number of the first matching line, or 0.
+line_of() {
+    local n
+    n="$(grep -nxF -m1 -- "$2" "$1" | cut -d: -f1)"
+    printf '%s\n' "${n:-0}"
+}
+
+# assert_before <file> <first line> <second line> <label>
+assert_before() {
+    local a b
+    a="$(line_of "$1" "$2")"
+    b="$(line_of "$1" "$3")"
+    if ((a > 0 && b > a)); then
+        pass "$4"
+    else
+        fail "$4: [$2] (line ${a}) not before [$3] (line ${b}) in: $(tr '\n' '|' < "$1")"
+    fi
+}
+
 exec_line() { printf 'i3-msg exec --no-startup-id "%s"\n' "$1"; }
+
+# Wait for restore-live's delayed placeholder cleanup (timeout 0), which
+# runs after the script exits, to log its kill as the last line.
+wait_for_cleanup() {
+    wait_until 5 last_line_is "$1" 'i3-msg [con_id=42] kill; [con_id=46] kill'
+}
+last_line_is() { [[ "$(tail -n 1 "$1/calls.log")" == "$2" ]]; }
+
+# --- cleanup: placeholder selection -------------------------------------------
+
+test_cleanup_kills_only_empty_placeholders() {
+    local sb
+    sb="$(make_sandbox cleanup)" || { fail "cleanup: sandbox"; return; }
+    run_script "${sb}" cleanup
+    assert_status 0 "${RUN_STATUS}" "cleanup: exits 0"
+    assert_eq "" "${RUN_STDERR}" "cleanup: no stderr"
+    # 42 (tiled, nested) and 46 (inside a floating container) are window-less
+    # leaves with window criteria; the dock area (3), the restart-mode
+    # container (62), split/floating parents and real windows are not.
+    assert_eq "i3-msg [con_id=42] kill; [con_id=46] kill" "$(cat "${sb}/calls.log")" \
+        "cleanup: kills exactly the empty placeholders, in one command"
+}
+
+test_cleanup_without_placeholders_sends_nothing() {
+    local sb
+    sb="$(make_sandbox cleanup-none)" || { fail "cleanup-none: sandbox"; return; }
+    jq 'del(.. | objects | select(.id == 42 or .id == 45))' <<< "${TREE_JSON}" > "${sb}/tree.json"
+    run_script "${sb}" cleanup
+    assert_status 0 "${RUN_STATUS}" "cleanup-none: exits 0"
+    assert_eq "" "$(cat "${sb}/calls.log")" "cleanup-none: no i3 command sent"
+}
 
 # --- start: missing-app detection ---------------------------------------------
 
@@ -222,13 +287,134 @@ test_restore_uses_state_or_defaults() {
         "$(cat "${sb}/calls.log")" "restore state: saved layouts only, defaults ignored"
 }
 
-if ! require_cmd "i3_workspaces.bash" jq xxd; then
+# --- restore-live --------------------------------------------------------------
+
+# Sandbox with a saved layout for workspace 4 and the plain app list.
+make_live_sandbox() {
+    local sb state
+    sb="$(make_sandbox "$1")" || return 1
+    state="$(state_dir "${sb}")"
+    mkdir -p "${state}" || return 1
+    printf '%s\n' "${LAYOUT_WS4}" > "${state}/workspace_34.json"
+    printf '%s\n' "${APPS_PLAIN}" > "${sb}/home/.config/i3/apps.tsv"
+    printf '%s\n' "${sb}"
+}
+
+test_restore_live_flow() {
+    local sb log append
+    sb="$(make_live_sandbox live)" || { fail "live: sandbox"; return; }
+    append="i3-msg workspace --no-auto-back-and-forth \"4\"; append_layout \"$(state_dir "${sb}")/workspace_34.json\""
+    run_script "${sb}" restore-live
+    assert_status 0 "${RUN_STATUS}" "live: exits 0"
+    assert_eq "" "${RUN_STDERR}" "live: no stderr"
+    # The delayed cleanup (timeout 0) runs after the script exits.
+    wait_for_cleanup "${sb}"
+    log="$(cat "${sb}/calls.log")"
+
+    assert_eq "i3-msg [con_id=42] kill; [con_id=46] kill" "$(sed -n 1p "${sb}/calls.log")" \
+        "live: first kills the old empty placeholders of workspace 4"
+    assert_before "${sb}/calls.log" "xdotool windowunmap --sync 4001" "${append}" \
+        "live: firefox on workspace 4 unmapped before append_layout"
+    assert_before "${sb}/calls.log" "xdotool windowunmap --sync 6001" "${append}" \
+        "live: thunderbird saved for 4 but sitting on 6 unmapped too"
+    assert_not_contains "${log}" "4002" "live: Gimp (no placeholder) left alone"
+    assert_not_contains "${log}" "1001" "live: alacritty on an unsaved workspace left alone"
+    assert_not_contains "${log}" "9001" "live: scratchpad window left alone"
+    assert_before "${sb}/calls.log" "${append}" "xdotool windowmap 4001" \
+        "live: firefox mapped after append_layout"
+    assert_before "${sb}/calls.log" 'i3-msg workspace --no-auto-back-and-forth "6"' \
+        "xdotool windowmap 6001" "live: thunderbird mapped with its old workspace focused"
+    assert_before "${sb}/calls.log" "xdotool windowmap 6001" "$(exec_line Telegram)" \
+        "live: apps start after the windows are back"
+    assert_contains "${log}" "$(exec_line qbittorrent)" "live: qbittorrent (missing) started"
+    assert_not_contains "${log}" "$(exec_line firefox)" "live: firefox (present) not started"
+    assert_not_contains "${log}" "$(exec_line thunderbird)" "live: thunderbird (present) not started"
+    assert_before "${sb}/calls.log" "$(exec_line qbittorrent)" \
+        'i3-msg workspace --no-auto-back-and-forth "1"' "live: ends on the starting workspace 1"
+    assert_eq "i3-msg [con_id=42] kill; [con_id=46] kill" "$(tail -n 1 "${sb}/calls.log")" \
+        "live: delayed cleanup kills the placeholders still empty, last"
+}
+
+test_restore_live_falls_back_to_defaults() {
+    local sb
+    sb="$(make_sandbox live-default)" || { fail "live-default: sandbox"; return; }
+    printf '%s\n' "${APPS_PLAIN}" > "${sb}/home/.config/i3/apps.tsv"
+    printf '%s\n' "${LAYOUT_WS4}" > "${sb}/home/.config/i3/workspaces/workspace_4.json"
+    run_script "${sb}" restore-live
+    assert_status 0 "${RUN_STATUS}" "live-default: exits 0"
+    assert_file_contains "${sb}/calls.log" \
+        "append_layout \"${sb}/home/.config/i3/workspaces/workspace_4.json\"" \
+        "live-default: appends the shared default layout"
+    assert_file_contains "${sb}/calls.log" "xdotool windowmap 4001" "live-default: maps windows back"
+    wait_for_cleanup "${sb}"
+}
+
+test_restore_live_second_press_is_noop() {
+    local sb lock fd
+    sb="$(make_live_sandbox live-lock)" || { fail "live-lock: sandbox"; return; }
+    lock="${sb}/run/i3_workspaces-$(id -u).lock"
+    exec {fd}> "${lock}"
+    if ! flock -n "${fd}"; then
+        fail "live-lock: could not take the lock for the first press"
+        exec {fd}>&-
+        return
+    fi
+    run_script "${sb}" restore-live
+    exec {fd}>&-
+    assert_status 0 "${RUN_STATUS}" "live-lock: second press exits 0"
+    assert_contains "${RUN_STDERR}" "already running" "live-lock: says it is already running"
+    assert_eq "" "$(cat "${sb}/calls.log")" "live-lock: no window or i3 command touched"
+}
+
+# Every window that got unmapped is mapped again later in the log.
+assert_all_remapped() {
+    local sb="$1" label="$2" id not_unmapped=""
+    while read -r id; do
+        assert_before "${sb}/calls.log" "xdotool windowunmap --sync ${id}" "xdotool windowmap ${id}" \
+            "${label}: window ${id} unmapped then mapped"
+    done < <(sed -n 's/^xdotool windowunmap --sync //p' "${sb}/calls.log")
+    for id in 4001 6001; do
+        grep -qxF "xdotool windowunmap --sync ${id}" "${sb}/calls.log" || not_unmapped+=" ${id}"
+    done
+    assert_eq "" "${not_unmapped}" "${label}: expected windows were unmapped"
+}
+
+test_restore_live_append_failure_still_maps() {
+    local sb
+    sb="$(make_live_sandbox live-fail)" || { fail "live-fail: sandbox"; return; }
+    : > "${sb}/fail_append"
+    run_script "${sb}" restore-live
+    assert_status 0 "${RUN_STATUS}" "live-fail: exits 0 after a failed workspace"
+    assert_contains "${RUN_STDERR}" "restoring workspace 4 from" "live-fail: reports the failed append"
+    assert_all_remapped "${sb}" "live-fail"
+    assert_file_contains "${sb}/calls.log" "$(exec_line qbittorrent)" "live-fail: still starts missing apps"
+    wait_for_cleanup "${sb}"
+}
+
+test_restore_live_killed_midway_still_maps() {
+    local sb
+    sb="$(make_live_sandbox live-term)" || { fail "live-term: sandbox"; return; }
+    : > "${sb}/term_on_append"
+    run_script "${sb}" restore-live
+    assert_status 143 "${RUN_STATUS}" "live-term: exits 143 on SIGTERM"
+    assert_all_remapped "${sb}" "live-term"
+    assert_file_not_contains "${sb}/calls.log" "exec --no-startup-id" "live-term: starts no apps"
+}
+
+if ! require_cmd "i3_workspaces.bash" jq xxd flock; then
     tests_finish
 fi
+test_cleanup_kills_only_empty_placeholders
+test_cleanup_without_placeholders_sends_nothing
 test_start_launches_only_missing_classes
 test_start_with_empty_tree_launches_everything
 test_start_skips_bad_lines_and_keeps_going
 test_start_without_app_list_fails
 require_cmd "rendered app lists" chezmoi && test_rendered_app_lists
 test_restore_uses_state_or_defaults
+test_restore_live_flow
+test_restore_live_falls_back_to_defaults
+test_restore_live_second_press_is_noop
+test_restore_live_append_failure_still_maps
+test_restore_live_killed_midway_still_maps
 tests_finish

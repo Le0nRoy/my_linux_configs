@@ -2,26 +2,58 @@
 # Save / restore i3 workspace layouts and start the session apps.
 #
 #   save          i3-save-tree every workspace into the per-host state dir
-#                 (system mode reboot/poweroff keys)
+#                 (system mode reboot/poweroff keys and $mod+Ctrl+s)
 #   restore       i3 startup: append the saved layouts, or the shared default
 #                 layouts when this host has none; the apps started next fill
 #                 the placeholders
 #   start         start every app of ~/.config/i3/apps.tsv whose class regex
 #                 matches no window in the tree
+#   restore-live  $mod+Ctrl+r in a running session: rebuild the saved layouts
+#                 around the windows still open, start the missing apps and
+#                 drop the placeholders still empty after
+#                 $I3_WS_PLACEHOLDER_TIMEOUT seconds (default 20)
+#   cleanup       kill every placeholder no window has filled
 #
-# Uses i3-save-tree + append_layout (built-in) and jq.
+# Uses i3-save-tree + append_layout (built-in), jq, xdotool and flock.
+# i3 only swallows windows when they are mapped, so restore-live unmaps the
+# windows a saved placeholder can take and maps them again after the layouts
+# are appended.
 
 set -euo pipefail
 
 LAYOUT_DIR="${HOME}/.config/i3/workspaces"
 STATE_DIR="${LAYOUT_DIR}/state-$(uname -n)"
 APPS_FILE="${HOME}/.config/i3/apps.tsv"
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp}"
+LOCK_FILE="${RUNTIME_DIR}/i3_workspaces-$(id -u).lock"
+# Token of the latest restore-live run: an older run's delayed placeholder
+# cleanup must not kill the placeholders a newer run has just appended.
+RUN_TOKEN_FILE="${RUNTIME_DIR}/i3_workspaces-$(id -u).run"
+PLACEHOLDER_TIMEOUT="${I3_WS_PLACEHOLDER_TIMEOUT:-20}"
+# How long to wait (in 0.1 s steps) for i3 to manage remapped windows.
+MAP_WAIT_TRIES=30
 
 # Shared jq definitions over the get_tree reply.
+#   placeholders  leaf containers waiting to swallow a window (dock areas
+#                 also carry swallows, but no window criteria)
+#   workspaces    real workspaces (not __i3_scratch)
 #   windows       containers holding an X window
+#   swallowed_by($sw)  a window some swallow criteria in $sw would take;
+#                 criteria with keys other than these four never match
 # shellcheck disable=SC2016  # a jq program: $vars are jq's, not the shell's
 JQ_DEFS='
+def placeholders: .. | objects | select(.type == "con" and .window == null
+    and ((.nodes // []) | length) == 0
+    and ((.swallows // []) | any(has("class") or has("instance")
+        or has("window_role") or has("title"))));
+def workspaces: .. | objects
+    | select(.type == "workspace" and (.name | startswith("__") | not));
 def windows: .. | objects | select((.window // 0) > 0);
+def swallowed_by($sw): (.window_properties // {}) as $p | any($sw[]; . as $s
+    | (keys | length) > 0
+    and (keys - ["class", "instance", "window_role", "title"] | length) == 0
+    and all(keys[]; . as $k | ($p[$k] // null) != null
+        and ($p[$k] | try test($s[$k]) catch false)));
 '
 
 warn() { printf '%s: %s\n' "${0##*/}" "$*" >&2; }
@@ -118,6 +150,20 @@ restore_all() {
     i3-msg 'workspace 1' &>/dev/null || true
 }
 
+# kill_placeholders <tree json> [workspace]: kill the empty placeholders of
+# one workspace, or of the whole tree.
+kill_placeholders() {
+    local tree="$1" ws="${2-}" ids id cmd=""
+    ids=$(jq -r --arg ws "${ws}" --argjson all "$(( $# < 2 ))" "${JQ_DEFS}"'
+        if $all == 1 then placeholders
+        else workspaces | select(.name == $ws) | placeholders end | .id' <<< "${tree}")
+    while IFS= read -r id; do
+        [[ -n "${id}" ]] && cmd+="[con_id=${id}] kill; "
+    done <<< "${ids}"
+    [[ -n "${cmd}" ]] || return 0
+    i3-msg "${cmd%; }" > /dev/null || warn "killing placeholders failed: ${cmd%; }"
+}
+
 # Start each app of APPS_FILE ("<class regex><TAB><command>" per line, #
 # comments) whose regex matches the class of no window in the tree.
 start_missing_apps() {
@@ -143,9 +189,141 @@ start_missing_apps() {
     done < "${APPS_FILE}"
 }
 
+# Windows unmapped by restore-live, with the workspace each came from.
+UNMAPPED_IDS=()
+UNMAPPED_HOMES=()
+
+# wait_managed <window id...>: wait until i3 manages every window again.
+wait_managed() {
+    (( $# )) || return 0
+    local ids tries="${MAP_WAIT_TRIES}"
+    ids=$(printf '%s\n' "$@" | jq -sc .)
+    while (( tries-- > 0 )); do
+        if i3-msg -t get_tree 2>/dev/null | jq -e --argjson ids "${ids}" \
+                '[.. | objects | .window? // empty] as $w | all($ids[]; . as $i | any($w[]; . == $i))' \
+                > /dev/null 2>&1; then
+            return 0
+        fi
+        sleep 0.1
+    done
+    warn "i3 did not take back windows $*"
+}
+
+# Map every window restore-live unmapped. Runs on the normal path and from
+# the EXIT trap, so no window stays unmapped on error. Each window is mapped
+# while its old workspace is focused: one no placeholder takes goes back
+# there (unless an assign rule sends it elsewhere). Not `windowmap --sync`:
+# it waits up to 15 s for windows that land in hidden tabs or workspaces;
+# wait for i3 to manage them instead.
+remap_windows() {
+    local i home current="" first=1
+    local -a group=()
+    for i in "${!UNMAPPED_IDS[@]}"; do
+        home="${UNMAPPED_HOMES[i]}"
+        if (( first )) || [[ "${home}" != "${current}" ]]; then
+            wait_managed "${group[@]}" || true
+            group=()
+            i3-msg "workspace --no-auto-back-and-forth $(i3_quote "${home}")" &>/dev/null || true
+            current="${home}"
+            first=0
+        fi
+        xdotool windowmap "${UNMAPPED_IDS[i]}" || warn "mapping window ${UNMAPPED_IDS[i]} failed"
+        group+=("${UNMAPPED_IDS[i]}")
+    done
+    wait_managed "${group[@]}" || true
+    UNMAPPED_IDS=()
+    UNMAPPED_HOMES=()
+}
+
+# Kill the placeholders still empty after PLACEHOLDER_TIMEOUT seconds, in
+# the background so the key returns at once. Skipped when a newer
+# restore-live has run since (its token replaced ours).
+schedule_placeholder_cleanup() {
+    local token="$1"
+    (
+        # Do not hold the restore-live lock (fd 9) or i3's pipes while asleep
+        exec 9>&- < /dev/null > /dev/null 2>&1
+        sleep "${PLACEHOLDER_TIMEOUT}"
+        exec 8> "${LOCK_FILE}"
+        flock 8
+        [[ "$(cat "${RUN_TOKEN_FILE}" 2>/dev/null)" == "${token}" ]] || exit 0
+        kill_placeholders "$(i3-msg -t get_tree)"
+    ) &
+    disown
+}
+
+restore_live() {
+    if [[ ! "${PLACEHOLDER_TIMEOUT}" =~ ^[0-9]+$ ]]; then
+        warn "I3_WS_PLACEHOLDER_TIMEOUT must be whole seconds, got '${PLACEHOLDER_TIMEOUT}'"
+        return 1
+    fi
+    exec 9> "${LOCK_FILE}"
+    if ! flock -n 9; then
+        warn "restore-live is already running"
+        return 0
+    fi
+    local token="$$.${RANDOM}.${SECONDS}"
+    printf '%s\n' "${token}" > "${RUN_TOKEN_FILE}"
+
+    local tree start_ws ws file id swallows targets i
+    local -a saved_ws=() files=()
+    # Query i3 first: if it is unreachable, stop before touching any window
+    tree=$(i3-msg -t get_tree)
+    start_ws=$(i3-msg -t get_workspaces | jq -r '.[] | select(.focused) | .name')
+    while IFS=$'\t' read -r ws file; do
+        saved_ws+=("${ws}")
+        files+=("${file}")
+    done < <(layout_files)
+
+    if (( ${#files[@]} )); then
+        swallows=$(jq -cn '[inputs | .. | objects | .swallows? // empty | .[]]' "${files[@]}")
+        # Windows a saved placeholder can take, on any workspace: those on a
+        # saved workspace first, so they win a shared placeholder over a
+        # look-alike elsewhere
+        targets=$(jq -r --argjson sw "${swallows}" \
+                --argjson saved "$(printf '%s\n' "${saved_ws[@]}" | jq -Rsc 'split("\n")[:-1]')" \
+                "${JQ_DEFS}"'[workspaces | .name as $ws | windows | select(swallowed_by($sw))
+                    | {id: .window, ws: $ws, rank: (if any($saved[]; . == $ws) then 0 else 1 end)}]
+                | sort_by(.rank) | .[] | "\(.id)\t\(.ws)"' <<< "${tree}")
+
+        for ws in "${saved_ws[@]}"; do
+            kill_placeholders "${tree}" "${ws}"
+        done
+
+        trap remap_windows EXIT
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
+        trap 'exit 129' HUP
+        while IFS=$'\t' read -r id ws; do
+            [[ -n "${id}" ]] || continue
+            # Recorded first: a timed-out unmap may still have taken effect
+            UNMAPPED_IDS+=("${id}")
+            UNMAPPED_HOMES+=("${ws}")
+            timeout 5 xdotool windowunmap --sync "${id}" || warn "unmapping window ${id} failed"
+        done <<< "${targets}"
+
+        for i in "${!files[@]}"; do
+            i3-msg "workspace --no-auto-back-and-forth $(i3_quote "${saved_ws[i]}"); append_layout $(i3_quote "${files[i]}")" \
+                > /dev/null || warn "restoring workspace ${saved_ws[i]} from ${files[i]} failed"
+        done
+        remap_windows
+        trap - EXIT INT TERM HUP
+    else
+        warn "no saved or default layout in ${LAYOUT_DIR}"
+    fi
+
+    start_missing_apps || true
+    schedule_placeholder_cleanup "${token}"
+    if [[ -n "${start_ws}" ]]; then
+        i3-msg "workspace --no-auto-back-and-forth $(i3_quote "${start_ws}")" > /dev/null || true
+    fi
+}
+
 case "${1:-}" in
     save)         save_all ;;
     restore)      restore_all ;;
     start)        start_missing_apps ;;
-    *) echo "Usage: ${0##*/} save|restore|start" >&2; exit 1 ;;
+    restore-live) restore_live ;;
+    cleanup)      kill_placeholders "$(i3-msg -t get_tree)" ;;
+    *) echo "Usage: ${0##*/} save|restore|start|restore-live|cleanup" >&2; exit 1 ;;
 esac
