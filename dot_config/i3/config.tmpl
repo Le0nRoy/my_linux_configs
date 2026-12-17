@@ -86,7 +86,9 @@ exec --no-startup-id firefox
 exec --no-startup-id alacritty -e "$TMUX"
 
 #exec --no-startup-id quodlibet
+{{ if eq .chezmoi.hostname "dragoncave" -}}
 exec --no-startup-id qbittorrent
+{{ end -}}
 exec --no-startup-id Telegram
 exec --no-startup-id "$HOME/bin/helper.bash todoist"
 ## Mail client
