@@ -64,84 +64,51 @@
         {
             "border": "normal",
             "floating": "auto_off",
-            "layout": "stacked",
+            "layout": "splith",
             "marks": [],
             "percent": 0.5,
             "type": "con",
             "nodes": [
                 {
-                    "border": "normal",
+                    "border": "none",
+                    "current_border_width": 3,
                     "floating": "auto_off",
-                    "layout": "splith",
+                    "geometry": {
+                       "height": 986,
+                       "width": 825,
+                       "x": 1092,
+                       "y": 65
+                    },
                     "marks": [],
-                    "percent": 0.5,
-                    "type": "con",
-                    "nodes": [
-                        {
-                            "border": "none",
-                            "current_border_width": 3,
-                            "floating": "auto_off",
-                            "geometry": {
-                               "height": 986,
-                               "width": 825,
-                               "x": 1092,
-                               "y": 65
-                            },
-                            "marks": [],
-                            "name": "Telegram",
-                            "percent": 0.7,
-                            "swallows": [
-                               {
-                               "class": "^TelegramDesktop$",
-                               "instance": "^Telegram$",
-                               "title": "^Telegram"
-                               }
-                            ],
-                            "type": "con"
-                        },
-                        {
-                            "border": "normal",
-                            "current_border_width": 3,
-                            "floating": "auto_off",
-                            "geometry": {
-                               "height": 986,
-                               "width": 825,
-                               "x": 1092,
-                               "y": 65
-                            },
-                            "marks": [],
-                            "name": "Today",
-                            "percent": 0.3,
-                            "swallows": [
-                               {
-                               "class": "(?i)^Todoist$",
-                               "instance": "^todoist$",
-                               "title": "^Today$",
-                               "window_role": "^browser\\-window$"
-                               }
-                            ],
-                            "type": "con"
-                        }
-                    ]
+                    "name": "Telegram",
+                    "percent": 0.7,
+                    "swallows": [
+                       {
+                       "class": "^TelegramDesktop$",
+                       "instance": "^Telegram$",
+                       "title": "^Telegram"
+                       }
+                    ],
+                    "type": "con"
                 },
                 {
                     "border": "normal",
                     "current_border_width": 3,
                     "floating": "auto_off",
                     "geometry": {
-                       "height": 964,
-                       "width": 954,
-                       "x": 963,
-                       "y": 87
+                       "height": 986,
+                       "width": 825,
+                       "x": 1092,
+                       "y": 65
                     },
                     "marks": [],
-                    "name": "Joplin",
-                    "percent": 0.5,
+                    "name": "Today",
+                    "percent": 0.3,
                     "swallows": [
                        {
-                       "class": "^Joplin$",
-                       "instance": "^joplin$",
-                       "title": "^Joplin$",
+                       "class": "(?i)^Todoist$",
+                       "instance": "^todoist$",
+                       "title": "^Today$",
                        "window_role": "^browser\\-window$"
                        }
                     ],
