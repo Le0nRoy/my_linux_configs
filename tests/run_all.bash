@@ -23,6 +23,7 @@ TEST_FILES=(
     test_agent_skill_distribution.bash
     test_polybar_chezmoi_widget.bash
     test_i3_workspaces.bash
+    test_helper_todoist.bash
 )
 
 usage() {
