@@ -13,6 +13,9 @@
 #                 drop the placeholders still empty after
 #                 $I3_WS_PLACEHOLDER_TIMEOUT seconds (default 20)
 #   cleanup       kill every placeholder no window has filled
+#   launch CMD    run CMD through sh -c with its output appended to
+#                 $XDG_STATE_HOME/i3_workspaces.log; start and restore-live
+#                 start every app this way
 #
 # Uses i3-save-tree + append_layout (built-in), jq, xdotool and flock.
 # i3 only swallows windows when they are mapped, so restore-live unmaps the
@@ -32,6 +35,10 @@ RUN_TOKEN_FILE="${RUNTIME_DIR}/i3_workspaces-$(id -u).run"
 PLACEHOLDER_TIMEOUT="${I3_WS_PLACEHOLDER_TIMEOUT:-20}"
 # How long to wait (in 0.1 s steps) for i3 to manage remapped windows.
 MAP_WAIT_TRIES=30
+SELF="$(readlink -f -- "${BASH_SOURCE[0]}")"
+# Output of the apps started from APPS_FILE; moved to .old past 1 MiB.
+LOG_FILE="${XDG_STATE_HOME:-${HOME}/.local/state}/i3_workspaces.log"
+LOG_MAX_BYTES=1048576
 
 # Shared jq definitions over the get_tree reply.
 #   placeholders  leaf containers waiting to swallow a window (dock areas
@@ -62,6 +69,12 @@ warn() { printf '%s: %s\n' "${0##*/}" "$*" >&2; }
 i3_quote() {
     local s="${1//\\/\\\\}"
     printf '"%s"' "${s//\"/\\\"}"
+}
+
+# sh single-quoting, for the command line i3 exec hands to sh -c.
+sh_quote() {
+    local q="'\\''"
+    printf "'%s'" "${1//\'/${q}}"
 }
 
 # Titles are only needed to tell apart windows of the same class. A lone
@@ -185,8 +198,26 @@ start_missing_apps() {
             continue
         fi
         [[ "${found}" == true ]] && continue
-        i3-msg "exec --no-startup-id $(i3_quote "${cmd}")" > /dev/null || warn "starting '${cmd}' failed"
+        i3-msg "exec --no-startup-id $(i3_quote "bash $(sh_quote "${SELF}") launch $(sh_quote "${cmd}")")" \
+            > /dev/null || warn "starting '${cmd}' failed"
     done < "${APPS_FILE}"
+}
+
+# launch <command>: run one app command with its output appended to
+# LOG_FILE. i3 exec drops the output of what it starts, so an app that
+# fails to start (not installed, wrong path) would leave no trace. sh -c
+# runs the command as i3 exec would; exec keeps no extra process per app.
+launch() {
+    if mkdir -p "${LOG_FILE%/*}" 2> /dev/null && touch "${LOG_FILE}" 2> /dev/null; then
+        if (( $(stat -c %s "${LOG_FILE}") > LOG_MAX_BYTES )); then
+            mv -f "${LOG_FILE}" "${LOG_FILE}.old" || true
+        fi
+        exec >> "${LOG_FILE}" 2>&1
+        printf '%s start: %s\n' "$(date '+%F %T')" "$1"
+    else
+        warn "cannot write ${LOG_FILE}; starting '$1' without a log"
+    fi
+    exec sh -c "$1"
 }
 
 # Windows unmapped by restore-live, with the workspace each came from.
@@ -325,5 +356,12 @@ case "${1:-}" in
     start)        start_missing_apps ;;
     restore-live) restore_live ;;
     cleanup)      kill_placeholders "$(i3-msg -t get_tree)" ;;
-    *) echo "Usage: ${0##*/} save|restore|start|restore-live|cleanup" >&2; exit 1 ;;
+    launch)
+        if [[ -z "${2:-}" ]]; then
+            warn "launch needs a command"
+            exit 1
+        fi
+        launch "$2"
+        ;;
+    *) echo "Usage: ${0##*/} save|restore|start|restore-live|cleanup|launch CMD" >&2; exit 1 ;;
 esac

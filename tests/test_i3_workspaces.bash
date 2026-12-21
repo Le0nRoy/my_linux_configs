@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Behaviour of bin/executable_i3_workspaces.bash: restore (i3 startup),
-# start (missing-app detection), restore-live (lock, unmap/append/map,
+# start (missing-app detection), launch (app output log), restore-live (lock, unmap/append/map,
 # cross-workspace windows, delayed placeholder cleanup) and cleanup
 # (placeholder selection).
 #
@@ -20,6 +20,8 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "${REPO_ROOT}/tests/lib/common.bash"
 
 SCRIPT="${REPO_ROOT}/bin/executable_i3_workspaces.bash"
+# The script names itself by its resolved path in the exec strings.
+SCRIPT_REAL="$(readlink -f -- "${SCRIPT}")"
 APPS_TEMPLATE="${REPO_ROOT}/dot_config/i3/apps.tsv.tmpl"
 HOSTNAME_NOW="$(uname -n)"
 
@@ -142,7 +144,19 @@ assert_before() {
     fi
 }
 
-exec_line() { printf 'i3-msg exec --no-startup-id "%s"\n' "$1"; }
+# exec_line <command, i3-escaped>: the i3 command that starts one app
+# through `launch` (the command single-quoted for sh -c).
+exec_line() {
+    printf 'i3-msg exec --no-startup-id "bash '\''%s'\'' launch '\''%s'\''"\n' "${SCRIPT_REAL}" "$1"
+}
+
+# i3_exec_string <calls.log line>: the string i3 hands to sh -c for an
+# `exec --no-startup-id "..."` line (i3 drops the backslash of \" and \\).
+i3_exec_string() {
+    local s="${1#i3-msg exec --no-startup-id \"}"
+    s="${s%\"}"
+    sed 's/\\\(.\)/\1/g' <<< "${s}"
+}
 
 # Wait for restore-live's delayed placeholder cleanup (timeout 0), which
 # runs after the script exits, to log its kill as the last line.
@@ -222,6 +236,73 @@ test_start_without_app_list_fails() {
     assert_status nonzero "${RUN_STATUS}" "start-nolist: fails"
     assert_contains "${RUN_STDERR}" "apps.tsv not found" "start-nolist: names the missing list"
     assert_eq "" "$(cat "${sb}/calls.log")" "start-nolist: starts nothing"
+}
+
+# --- launch: app output log ---------------------------------------------------
+
+test_launch_logs_app_output() {
+    local sb log
+    sb="$(make_sandbox launch)" || { fail "launch: sandbox"; return; }
+    log="${sb}/home/.local/state/i3_workspaces.log"
+    run_script "${sb}" launch 'printf "app out\n"; printf "app err\n" >&2; exit 3'
+    assert_status 3 "${RUN_STATUS}" "launch: exits with the app's status"
+    assert_eq "" "${RUN_STDOUT}" "launch: no stdout"
+    assert_eq "" "${RUN_STDERR}" "launch: no stderr"
+    assert_file_contains "${log}" 'start: printf "app out\n"; printf' "launch: logs the command"
+    assert_file_contains "${log}" "app out" "launch: logs the app's stdout"
+    assert_file_contains "${log}" "app err" "launch: logs the app's stderr"
+}
+
+test_launch_rotates_a_full_log() {
+    local sb log
+    sb="$(make_sandbox launch-rotate)" || { fail "launch-rotate: sandbox"; return; }
+    log="${sb}/home/.local/state/i3_workspaces.log"
+    mkdir -p "${log%/*}"
+    head -c 1048577 /dev/zero > "${log}"
+    run_script "${sb}" launch 'echo fresh'
+    assert_status 0 "${RUN_STATUS}" "launch-rotate: exits 0"
+    assert_eq 1048577 "$(stat -c %s "${log}.old" 2> /dev/null)" "launch-rotate: full log kept as .old"
+    assert_file_contains "${log}" "fresh" "launch-rotate: new log has the app output"
+    assert_file_not_contains "${log}.old" "fresh" "launch-rotate: .old untouched"
+}
+
+test_launch_without_command_fails() {
+    local sb
+    sb="$(make_sandbox launch-none)" || { fail "launch-none: sandbox"; return; }
+    run_script "${sb}" launch
+    assert_status nonzero "${RUN_STATUS}" "launch-none: fails"
+    assert_contains "${RUN_STDERR}" "launch needs a command" "launch-none: says why"
+}
+
+# What `start` sends, run as i3 would (sh -c): arguments survive both
+# quoting layers, and a command that cannot start leaves its error in the log.
+test_start_exec_runs_logged() {
+    local sb log line
+    sb="$(make_sandbox start-run)" || { fail "start-run: sandbox"; return; }
+    log="${sb}/home/.local/state/i3_workspaces.log"
+    cat > "${sb}/bin/myapp" << EOF
+#!${BASH}
+printf '%s\n' "\$@" > "${sb}/myapp.args"
+EOF
+    chmod +x "${sb}/bin/myapp"
+    printf '%s\t%s\n' '(?i)^myapp$' "myapp --flag \"a b\" 'c d' \\\\x" \
+        '(?i)^gone$' 'no-such-app-xyz' > "${sb}/home/.config/i3/apps.tsv"
+    printf '{"id":1,"type":"root","window":null,"nodes":[]}\n' > "${sb}/tree.json"
+    run_script "${sb}" start
+    assert_status 0 "${RUN_STATUS}" "start-run: start exits 0"
+    while IFS= read -r line; do
+        env -i HOME="${sb}/home" PATH="${sb}/bin:/usr/bin:/bin" \
+            timeout 10 sh -c "$(i3_exec_string "${line}")" < /dev/null
+    done < "${sb}/calls.log"
+    assert_eq "$(printf '%s\n' --flag 'a b' 'c d' '\x')" "$(cat "${sb}/myapp.args" 2> /dev/null)" \
+        "start-run: the app gets its arguments unchanged"
+    assert_file_contains "${log}" "start: no-such-app-xyz" "start-run: the failed command is logged"
+    # bash says "command not found", dash (Ubuntu's sh) "not found"
+    if grep -qE 'no-such-app-xyz: (command )?not found' "${log}" 2> /dev/null; then
+        pass "start-run: its error is in the log"
+    else
+        fail "start-run: its error is in the log: $(cat "${log}" 2> /dev/null)"
+    fi
 }
 
 # The rendered app list per host, run through `start` on an empty session:
@@ -410,6 +491,10 @@ test_start_launches_only_missing_classes
 test_start_with_empty_tree_launches_everything
 test_start_skips_bad_lines_and_keeps_going
 test_start_without_app_list_fails
+test_launch_logs_app_output
+test_launch_rotates_a_full_log
+test_launch_without_command_fails
+test_start_exec_runs_logged
 require_cmd "rendered app lists" chezmoi && test_rendered_app_lists
 test_restore_uses_state_or_defaults
 test_restore_live_flow
