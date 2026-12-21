@@ -108,7 +108,6 @@
                        {
                        "class": "(?i)todoist",
                        "instance": "(?i)^todoist$",
-                       "title": "^Today$",
                        "window_role": "^browser\\-window$"
                        }
                     ],
