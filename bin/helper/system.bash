@@ -106,3 +106,28 @@ function set_volume() {
             ;;
     esac
 }
+
+function todoist_start() {
+    # Start the Todoist desktop app in place of this process: the todoist on
+    # PATH (AUR todoist-appimage links /usr/bin/todoist), else the newest
+    # executable Todoist* (AppImage) downloaded to ~/Applications.
+    local exe f newest=""
+    if exe="$(command -v todoist)"; then
+        exec "${exe}" "$@"
+    fi
+    for f in "${HOME}/Applications"/Todoist*; do
+        [[ -f "${f}" && -x "${f}" ]] || continue
+        if [[ -z "${newest}" || "${f}" -nt "${newest}" ]]; then
+            newest="${f}"
+        fi
+    done
+    if [[ -n "${newest}" ]]; then
+        exec "${newest}" "$@"
+    fi
+    local msg="install via yay or put the AppImage in ~/Applications"
+    printf 'helper.bash todoist: Todoist not found: %s\n' "${msg}" >&2
+    if command -v notify-send > /dev/null; then
+        notify-send --urgency=critical --app-name=Todoist "Todoist not found" "${msg}" || true
+    fi
+    return 1
+}

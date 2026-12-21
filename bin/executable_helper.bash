@@ -237,8 +237,8 @@ case "$1" in
         tmux_ide_session
         ;;
     "todoist")
-        EXECUTABLE="$(find "${HOME}/Applications/" -name "Todoist*")"
-        "${EXECUTABLE}"
+        shift
+        todoist_start "$@" || exit 1
         ;;
     *)
         show_error_and_usage "$@"

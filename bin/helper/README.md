@@ -64,6 +64,7 @@ load only this file, not the session builders.
 - `send_notification_brightnes()` - Send brightness notification
 - `send_notification_volume()` - Send volume notification
 - `set_volume()` - Control audio volume
+- `todoist_start()` - Start Todoist (PATH, else newest ~/Applications/Todoist* AppImage)
 
 ### storage.bash - Storage Operations
 **Dependencies**: None

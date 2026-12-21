@@ -76,27 +76,15 @@ workspace_layout stacking
 exec_always --no-startup-id $SET_EN_RU_LAYOUT
 ## Set background picture
 exec_always --no-startup-id "bash $HOME/bin/helper.bash set_background"
-## Restore workspace layouts saved on last shutdown/reboot. Falls back to
-## static per-host defaults for workspace 4 when no saved state exists yet.
-exec --no-startup-id "bash $HOME/bin/i3_workspaces.bash restore"
-{{ if eq .chezmoi.hostname "dragonlady" -}}
-exec --no-startup-id "[ ! -d ~/.config/i3/workspaces/state-$(uname -n) ] && i3-msg 'workspace 4; append_layout ~/.config/i3/workspaces/workspace_4-dragonlady.json'; focus child"
-{{ else if eq .chezmoi.hostname "dragoncave" -}}
-exec --no-startup-id "[ ! -d ~/.config/i3/workspaces/state-$(uname -n) ] && i3-msg 'workspace 4; append_layout ~/.config/i3/workspaces/workspace_4-dragoncave.json'; focus child"
-{{ end -}}
-## Start applications for workspaces
-exec --no-startup-id firefox
-exec --no-startup-id alacritty -e "$TMUX"
+## Restore workspace layouts saved on last shutdown/reboot, or the shared
+## default layouts (~/.config/i3/workspaces/workspace_<n>.json) when this
+## host has no saved state yet (the state dir is per host, the defaults are
+## not). Then start the apps listed in ~/.config/i3/apps.tsv (rendered per
+## host from dot_config/i3/apps.tsv.tmpl); their windows fill the layout
+## placeholders. In sequence, so the placeholders exist before the apps map.
+exec --no-startup-id "bash $HOME/bin/i3_workspaces.bash restore; bash $HOME/bin/i3_workspaces.bash start"
 
-{{ if eq .chezmoi.hostname "dragonlady" -}}
 #exec --no-startup-id quodlibet
-exec --no-startup-id Telegram 
-exec --no-startup-id "$HOME/bin/helper.bash todoist"
-## Mail client
-exec --no-startup-id thunderbird
-{{ else if eq .chezmoi.hostname "dragoncave" -}}
-exec --no-startup-id qbittorrent
-{{ end -}}
 
 ## Status bar applets
 exec --no-startup-id "bash $HOME/bin/helper.bash polybar_start"
@@ -256,6 +244,12 @@ bindsym $mod+Shift+c reload
 bindsym $mod+l exec --no-startup-id $LOCK_SCREEN 
 ## Screen management rofi menu
 bindsym $mod+F10 exec $HOME/bin/helper.bash screens_settings
+## Workspace layouts (bin/i3_workspaces.bash)
+## $mod+Ctrl+s: save the current layout of every workspace now
+## $mod+Ctrl+r: restore the saved layout around the open windows and start
+##              the apps of ~/.config/i3/apps.tsv whose windows are missing
+bindsym $mod+Ctrl+s exec --no-startup-id "bash $HOME/bin/i3_workspaces.bash save && notify-send --urgency=low --expire-time=2000 'i3 layout saved' || notify-send --urgency=critical 'i3 layout save failed'"
+bindsym $mod+Ctrl+r exec --no-startup-id "bash $HOME/bin/i3_workspaces.bash restore-live"
 ## Set shutdown, restart and locking features
 set $mode_system (l)ock, (h)ibernate, (s)hutdown, (r)eboot 
 bindsym $mod+0 mode "$mode_system" 
@@ -301,7 +295,7 @@ assign [class="(?i)alacritty"] $ws3
 assign [class="(?i)quodlibet"] $ws4
 assign [class="(?i)Telegram|telegram-desktop|TelegramDesktop"] $ws4
 assign [class="(?i)firefox$"] $ws4
-assign [class="(?i)todoist"] $ws1
+assign [class="(?i)todoist"] $ws4
 assign [class="(?i)discord"] $ws4
 assign [class="(?i)joplin"] $ws4
 assign [class="(?i)zoom"] $ws4
@@ -357,7 +351,9 @@ for_window [class="(?i)slack"] sticky enable floating enable resize set 500 600
 for_window [class="(?i)slack" title="\(Canvas\)"] floating enable resize set 1200 900
 for_window [class="(?i)slack" title="\(List\)"] floating enable resize set 1200 900
 
-for_window [class="keepassxc|KeePassXC"] floating enable resize set 1550 850
+## KeePassXC: float at the geometry xprop reports for its main window
+## (user-specified 248,167 919x675; program minimum size 800x500)
+for_window [class="(?i)^keepassxc$"] floating enable, resize set 919 px 675 px, move position 248 px 167 px
 for_window [class="(?i)pavucontrol"] floating enable resize set 900 900
 for_window [class="(?i)easyeffects"] floating enable resize set 900 900
 for_window [class="(?i)blueman-manager"] floating enable resize set 900 600
