@@ -106,8 +106,8 @@
                     "percent": 0.3,
                     "swallows": [
                        {
-                       "class": "(?i)^Todoist$",
-                       "instance": "^todoist$",
+                       "class": "(?i)todoist",
+                       "instance": "(?i)^todoist$",
                        "title": "^Today$",
                        "window_role": "^browser\\-window$"
                        }
