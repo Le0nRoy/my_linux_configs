@@ -65,6 +65,12 @@ load only this file, not the session builders.
 - `send_notification_volume()` - Send volume notification
 - `set_volume()` - Control audio volume
 - `todoist_start()` - Start Todoist (PATH, else newest ~/Applications/Todoist* AppImage)
+- `telegram_notify <text>` - Send text to the Telegram chat whose bot token
+  and chat id are in the keyring (`helper.bash telegram_notify`); skips with a
+  warning (status 0) when they are not available
+- `telegram_unit_failed <unit>` - Telegram message with host, unit and the
+  last 15 journal lines (`helper.bash telegram_unit_failed`, run by
+  `failure-notification@.service`)
 
 ### storage.bash - Storage Operations
 **Dependencies**: None

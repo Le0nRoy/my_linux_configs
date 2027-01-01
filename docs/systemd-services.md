@@ -20,7 +20,7 @@ This document describes the user-level systemd services managed by this dotfiles
 ## Overview
 
 All services run as user services (not system-wide) and use standardized patterns:
-- Failure notifications via desktop notifications
+- Failure notifications via desktop notifications and Telegram
 - Success notifications for critical operations
 - Environment files for configuration
 - Helper scripts for complex logic
@@ -34,41 +34,60 @@ All services run as user services (not system-wide) and use standardized pattern
 | File Sync | syncthing | Continuous file synchronization |
 | Media | yt-mp3 | YouTube playlist to MP3 |
 | Mounts | sshfs@ | SSHFS remote filesystem mounts |
-| Utility | notification templates | Desktop notifications |
+| Utility | notification templates | Desktop notifications (failures also to Telegram) |
 
 ## Notification Templates
 
 ### failure-notification@.service
 
-Sends desktop notification when a service fails.
+Sends a critical desktop notification when a service fails, then a Telegram
+message with the host name, the unit and the last 15 lines of
+`journalctl --user -u <unit>` (cut to Telegram's 4096 characters, keeping
+the newest lines).
 
 ```ini
-[Unit]
-Description=Failure notification for %i
-
 [Service]
-Type=oneshot
-ExecStart=/usr/bin/notify-send -u critical "Service Failed" "%i"
+Type=simple
+ExecStart=/usr/bin/notify-send --urgency=critical --expire-time=5000 "'%i' systemd unit has failed. Use 'journalctl --user-unit=%i' to see details"
+ExecStopPost=-/usr/bin/bash ${HOME}/bin/helper.bash telegram_unit_failed %i
 ```
+
+`ExecStopPost` runs whether or not `notify-send` worked (a failure with no
+graphical session still reaches Telegram), and `-` keeps a Telegram problem
+from failing the notification unit. `helper.bash telegram_notify <text>`
+sends any text the same way.
+
+The bot token and the chat id are both read from the login keyring (the
+chat id is not secret, but one store keeps the setup in one place and needs
+no env file in this unit):
+
+```bash
+secret-tool store --label='telegram-bot token' service telegram-bot key token      # paste the BotFather token
+secret-tool store --label='telegram-bot chat_id' service telegram-bot key chat_id  # e.g. your user id
+```
+
+If `secret-tool` is missing, the keyring is locked or either secret is not
+stored, a warning goes to the journal and only the desktop notification is
+sent. The token is passed to `curl` on stdin (`--config -`), so it never
+appears in a process's arguments or in the log; `curl` gives up after 10
+seconds.
 
 ### success-notification@.service
 
-Sends desktop notification when a service succeeds.
+Sends a low-urgency desktop notification when a service succeeds (no
+Telegram).
 
 ```ini
-[Unit]
-Description=Success notification for %i
-
 [Service]
-Type=oneshot
-ExecStart=/usr/bin/notify-send "Service Succeeded" "%i"
+Type=simple
+ExecStart=/usr/bin/notify-send --urgency=low --expire-time=5000 "'%i' systemd unit has succeeded. Use 'journalctl --user-unit=%i' to see details"
 ```
 
 **Usage in other services**:
 ```ini
 [Unit]
-OnFailure=failure-notification@%n.service
-OnSuccess=success-notification@%n.service
+OnFailure=failure-notification@%n
+OnSuccess=success-notification@%n
 ```
 
 ## rclone Bisync Services

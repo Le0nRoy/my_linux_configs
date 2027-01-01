@@ -26,6 +26,7 @@ TEST_FILES=(
     test_helper_todoist.bash
     test_helper_rclone_bisync.bash
     test_helper_restic.bash
+    test_helper_telegram.bash
 )
 
 usage() {
