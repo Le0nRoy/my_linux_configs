@@ -44,24 +44,3 @@ function rclone_systemd() {
     printf '\n' >&2
     rclone --log-systemd --log-level INFO --auto-confirm --human-readable --modify-window 24h bisync "$@"
 }
-
-function rclone_to_backup() {
-    # Backup source to destination with filters
-    # Usage: rclone_to_backup <filters_file> <source_directory> <dest_directory>
-    local filters_file="$1"
-    local source="$2"
-    local destination="$3"
-
-    if [[ ! -f "${filters_file}" ]]; then
-        echo "Usage: rclone_to_backup <filters_file> <source_directory> <dest_directory>"
-        exit 1
-    fi
-    if [[ ! -d "${source}" || ! -d "${destination}" ]]; then
-        echo "Usage: rclone_to_backup <filters_file> <source_directory> <dest_directory>"
-        exit 1
-    fi
-
-    # In order to do resync use flag:
-    # --resync-mode newer
-    rclone --log-level INFO --auto-confirm --human-readable --modify-window 24h bisync --filters-file "${filters_file}" "${source}" "${destination}"
-}
