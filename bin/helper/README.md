@@ -78,7 +78,9 @@ load only this file, not the session builders.
 ### backup.bash - Backup Functions
 **Dependencies**: None
 **Functions**:
-- `rclone_systemd()` - Run rclone with systemd logging
+- `rclone_systemd()` - Run rclone bisync with systemd logging (`helper.bash rclone_bisync`);
+  first runs `rclone about` on the remotes named in its two paths only, and
+  checks nothing for a local-to-local job
 - `rclone_to_backup()` - Backup with filters
 
 ### utils.bash - Utility Functions

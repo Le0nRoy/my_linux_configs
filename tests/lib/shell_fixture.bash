@@ -18,9 +18,10 @@
 #                                    left out, as chezmoi does on macOS.
 #   fake_set <home> <key> <attr> <value>
 #                                    configure a fake in that HOME. <key> is a
-#                                    command name (any call) or name@arg1
-#                                    (calls whose first argument is arg1; it
-#                                    wins over the plain name). <attr>:
+#                                    command name (any call), name@arg1
+#                                    (calls whose first argument is arg1) or
+#                                    name@arg1@arg2 (first two arguments);
+#                                    the most specific key wins. <attr>:
 #                                      status  exit code
 #                                      stdout  replaces the built-in output
 #                                              (value + newline; "" = none)
@@ -72,14 +73,21 @@ printf '%s\n' "${line}" >> "${FAKE_LOG:-/dev/null}"
 # config <attr>: path of the most specific configured file, if any.
 config() {
     local dir="${FAKE_CONFIG_DIR:-/nonexistent}" f
-    for f in "${dir}/${name}@${first}.$1" "${dir}/${name}.$1"; do
-        [[ -n "${first}" || "${f}" != *"@."* ]] || continue
+    local -a keys=()
+    [[ -n "${first}" && -n "${second}" ]] && keys+=("${name}@${first}@${second}")
+    [[ -n "${first}" ]] && keys+=("${name}@${first}")
+    keys+=("${name}")
+    for f in "${keys[@]}"; do
+        f="${dir}/${f}.$1"
         [[ -f "${f}" ]] && { printf '%s' "${f}"; return 0; }
     done
     return 1
 }
+# Arguments containing "/" cannot be part of a config file name.
 first="${1-}"
 [[ "${first}" == */* ]] && first=""
+second="${2-}"
+[[ "${second}" == */* ]] && second=""
 
 # Built-in output and status for commands whose callers parse output.
 default() {
