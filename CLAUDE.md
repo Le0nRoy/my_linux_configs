@@ -16,7 +16,7 @@ This is a **chezmoi-managed Linux system configuration** repository:
 - Terminal: `dot_config/alacritty/`
 - Multiplexer: `dot_config/tmux/`
 - Display management: `bin/executable_xrandr_manager.bash`
-- Systemd user services: `dot_config/systemd/user/` (rclone, sshfs, syncthing)
+- Systemd user services: `dot_config/systemd/user/` (rclone, restic, sshfs, syncthing)
 - System utilities: `bin/executable_*.bash`, `bin/helper/`
 
 ## Quick Reference

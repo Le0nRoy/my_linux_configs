@@ -226,6 +226,14 @@ case "$1" in
         shift
         rclone_systemd "$@"
         ;;
+    "restic_backup")
+        shift
+        restic_backup "$@" || exit $?
+        ;;
+    "restic_check")
+        shift
+        restic_check "$@" || exit $?
+        ;;
     "tmux_session")
         tmux_main_session
         ;;
