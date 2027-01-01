@@ -10,6 +10,7 @@ This document describes the user-level systemd services managed by this dotfiles
 - [Service Categories](#service-categories)
 - [Notification Templates](#notification-templates)
 - [rclone Bisync Services](#rclone-bisync-services)
+- [restic Backups](#restic-backups)
 - [File Synchronization](#file-synchronization)
 - [Media Services](#media-services)
 - [Mount Services](#mount-services)
@@ -19,7 +20,7 @@ This document describes the user-level systemd services managed by this dotfiles
 ## Overview
 
 All services run as user services (not system-wide) and use standardized patterns:
-- Failure notifications via desktop notifications
+- Failure notifications via desktop notifications and Telegram
 - Success notifications for critical operations
 - Environment files for configuration
 - Helper scripts for complex logic
@@ -29,44 +30,64 @@ All services run as user services (not system-wide) and use standardized pattern
 | Category | Services | Purpose |
 |----------|----------|---------|
 | Cloud Backup | rclone-*-bisync | Bidirectional sync with cloud storage |
+| Backup | restic-remote-backup, restic-remote-check | Versioned restic backups to an rclone remote (HDD backups run by hand) |
 | File Sync | syncthing | Continuous file synchronization |
 | Media | yt-mp3 | YouTube playlist to MP3 |
 | Mounts | sshfs@ | SSHFS remote filesystem mounts |
-| Utility | notification templates | Desktop notifications |
+| Utility | notification templates | Desktop notifications (failures also to Telegram) |
 
 ## Notification Templates
 
 ### failure-notification@.service
 
-Sends desktop notification when a service fails.
+Sends a critical desktop notification when a service fails, then a Telegram
+message with the host name, the unit and the last 15 lines of
+`journalctl --user -u <unit>` (cut to Telegram's 4096 characters, keeping
+the newest lines).
 
 ```ini
-[Unit]
-Description=Failure notification for %i
-
 [Service]
-Type=oneshot
-ExecStart=/usr/bin/notify-send -u critical "Service Failed" "%i"
+Type=simple
+ExecStart=/usr/bin/notify-send --urgency=critical --expire-time=5000 "'%i' systemd unit has failed. Use 'journalctl --user-unit=%i' to see details"
+ExecStopPost=-/usr/bin/bash ${HOME}/bin/helper.bash telegram_unit_failed %i
 ```
+
+`ExecStopPost` runs whether or not `notify-send` worked (a failure with no
+graphical session still reaches Telegram), and `-` keeps a Telegram problem
+from failing the notification unit. `helper.bash telegram_notify <text>`
+sends any text the same way.
+
+The bot token and the chat id are both read from the login keyring (the
+chat id is not secret, but one store keeps the setup in one place and needs
+no env file in this unit):
+
+```bash
+secret-tool store --label='telegram-bot token' service telegram-bot key token      # paste the BotFather token
+secret-tool store --label='telegram-bot chat_id' service telegram-bot key chat_id  # e.g. your user id
+```
+
+If `secret-tool` is missing, the keyring is locked or either secret is not
+stored, a warning goes to the journal and only the desktop notification is
+sent. The token is passed to `curl` on stdin (`--config -`), so it never
+appears in a process's arguments or in the log; `curl` gives up after 10
+seconds.
 
 ### success-notification@.service
 
-Sends desktop notification when a service succeeds.
+Sends a low-urgency desktop notification when a service succeeds (no
+Telegram).
 
 ```ini
-[Unit]
-Description=Success notification for %i
-
 [Service]
-Type=oneshot
-ExecStart=/usr/bin/notify-send "Service Succeeded" "%i"
+Type=simple
+ExecStart=/usr/bin/notify-send --urgency=low --expire-time=5000 "'%i' systemd unit has succeeded. Use 'journalctl --user-unit=%i' to see details"
 ```
 
 **Usage in other services**:
 ```ini
 [Unit]
-OnFailure=failure-notification@%n.service
-OnSuccess=success-notification@%n.service
+OnFailure=failure-notification@%n
+OnSuccess=success-notification@%n
 ```
 
 ## rclone Bisync Services
@@ -152,6 +173,106 @@ systemctl --user start rclone-encrypt-cloud-bisync-resync.service
 ```
 
 **Warning**: Resync can take a long time depending on data size.
+
+## restic Backups
+
+Versioned, encrypted backups of `BACKUP_RESTIC_SOURCE` (everything under it
+minus the exclude file) with restic. Two targets:
+
+| Kind | Command | Repository | Retention (default) | Runs |
+|------|---------|------------|---------------------|------|
+| `hdd` | `helper.bash restic_backup hdd <mountpoint> [--init]` | `<mountpoint>/restic` | `--keep-monthly 24 --keep-yearly 10` | by hand, when the disk is plugged in |
+| `remote` | `helper.bash restic_backup remote <remote:path> [--init]` | `rclone:<remote:path>` | `--keep-daily 7 --keep-weekly 5 --keep-monthly 12 --keep-yearly 3` | `restic-remote-backup.timer` (daily, 12:00) |
+
+`helper.bash restic_check <hdd|remote> <target>` runs
+`restic check --read-data-subset=5%`; `restic-remote-check.timer` does this
+for the remote monthly (1st, 18:00). Both timers are `Persistent=true`.
+
+Each backup run:
+
+1. `hdd`: fails unless `mountpoint -q <mountpoint>` succeeds. `remote`: fails
+   unless the path names a configured rclone remote and `rclone about
+   <Name>:` succeeds (the same check the bisync jobs use).
+2. Checks the password command (below).
+3. Opens the repository (`restic cat config`). A missing repository is an
+   error unless `--init` was given, in which case `restic init` creates it.
+   It is never created automatically.
+4. `restic backup --tag <kind> --host $HOSTNAME --exclude-file <file>
+   --one-file-system <source>`, then `restic forget --prune --tag <kind>
+   --host $HOSTNAME <retention>`. `forget` is skipped when the backup fails.
+   Every restic command is echoed to stderr first (the journal under
+   systemd) and waits up to 30 minutes for a lock held by another run.
+
+`--one-file-system` keeps other filesystems mounted below the source (sshfs,
+FUSE, the backup disk itself) out of the backup. If parts of the source are
+separate filesystems on purpose (for example btrfs subvolumes, which restic
+counts as separate filesystems), set `BACKUP_RESTIC_ONE_FILE_SYSTEM=no`.
+
+### Settings
+
+Appended to `dot_config/environment.d/create_rclone-bisync.conf`
+(`~/.config/environment.d/rclone-bisync.conf`), which the units load with
+`EnvironmentFile=`. A run from a terminal reads any unset `BACKUP_RESTIC_*`
+variable from the same file (plain `KEY=VALUE`, optionally quoted, no
+`${VAR}` expansion); variables already set in the environment win.
+
+| Variable | Value in the repo | Default if unset |
+|----------|-------------------|------------------|
+| `BACKUP_RESTIC_SOURCE` | `/Data/Everything` | required |
+| `BACKUP_RESTIC_EXCLUDE_FILE` | `/Data/Everything/Personal/restic-backup-excludes.txt` | required |
+| `BACKUP_RESTIC_ONE_FILE_SYSTEM` | `yes` | `yes` |
+| `BACKUP_RESTIC_PASSWORD_COMMAND` | `secret-tool lookup service restic` | same |
+| `BACKUP_RESTIC_REMOTE_TARGET` | `OneDrive:Backup/restic` (placeholder, remote not configured yet) | used by the units only |
+| `BACKUP_RESTIC_HDD_RETENTION` | `--keep-monthly 24 --keep-yearly 10` | same |
+| `BACKUP_RESTIC_REMOTE_RETENTION` | `--keep-daily 7 --keep-weekly 5 --keep-monthly 12 --keep-yearly 3` | same |
+
+The env file is a chezmoi `create_` file: `chezmoi apply` writes it only when
+it does not exist yet, so an existing machine must append the new lines by
+hand.
+
+### Password
+
+`RESTIC_PASSWORD_COMMAND` is exported from `BACKUP_RESTIC_PASSWORD_COMMAND`
+after the helper has checked that the command prints a password (the
+password is never printed or exported itself). If the command fails or prints
+nothing, a run from a terminal lets restic prompt; a run without a terminal
+(systemd) fails. An explicit `RESTIC_PASSWORD` or `RESTIC_PASSWORD_FILE` in
+the environment is used as is.
+
+```bash
+secret-tool store --label='restic' service restic   # asks for the password
+```
+
+### Exclude file
+
+restic patterns, one per line (absolute paths, `**` for any depth, a bare
+name matches at any depth). Converted from the old rclone filter exclusions:
+
+```
+/Data/Everything/Media/Music/**/*.jpg
+/Data/Everything/Media/Music/**/*.jpeg
+*-rclone-filtering.txt.md5
+venv
+.venv
+.idea
+```
+
+### First runs
+
+```bash
+# HDD: create the repository on the disk, then back up (later runs drop --init)
+helper.bash restic_backup hdd /run/media/$USER/<label> --init
+helper.bash restic_check hdd /run/media/$USER/<label>
+
+# Remote: configure the rclone remote first (rclone config), then
+helper.bash restic_backup remote OneDrive:Backup/restic --init
+systemctl --user daemon-reload
+systemctl --user enable --now restic-remote-backup.timer restic-remote-check.timer
+```
+
+No `run_*` script enables the restic timers (the rclone timers are enabled
+by hand too); the services have no `[Install]` section and only run from
+their timers or `systemctl --user start`.
 
 ## File Synchronization
 
@@ -453,11 +574,16 @@ default.target
     ├── syncthing.service
     ├── rclone-*-bisync.timer
     └── sshfs@.service (if enabled)
+
+timers.target (once enabled by hand)
+    ├── restic-remote-backup.timer → restic-remote-backup.service
+    └── restic-remote-check.timer  → restic-remote-check.service
 ```
 
 ## Related Documentation
 
 - [Repository Overview](repository-overview.md)
-- [Helper Modules](../bin/helper/README.md) - Contains `rclone_bisync` function
+- [Helper Modules](../bin/helper/README.md) - Contains the `rclone_bisync`, `restic_backup` and `restic_check` commands
+- [restic Documentation](https://restic.readthedocs.io/)
 - [rclone Documentation](https://rclone.org/bisync/)
 - [Syncthing Documentation](https://docs.syncthing.net/)

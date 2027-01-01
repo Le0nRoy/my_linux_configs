@@ -20,7 +20,7 @@ helper/
 ├── git.bash         # Git utilities
 ├── system.bash      # System/display/notifications
 ├── storage.bash     # Mount/unmount operations
-├── backup.bash      # Backup and sync functions
+├── backup.bash      # rclone bisync and restic backup commands
 ├── utils.bash       # Miscellaneous utilities
 ├── transfer.bash    # File transfer utilities (rsync/SSH)
 └── i3.bash          # i3 window manager utilities
@@ -65,6 +65,12 @@ load only this file, not the session builders.
 - `send_notification_volume()` - Send volume notification
 - `set_volume()` - Control audio volume
 - `todoist_start()` - Start Todoist (PATH, else newest ~/Applications/Todoist* AppImage)
+- `telegram_notify <text>` - Send text to the Telegram chat whose bot token
+  and chat id are in the keyring (`helper.bash telegram_notify`); skips with a
+  warning (status 0) when they are not available
+- `telegram_unit_failed <unit>` - Telegram message with host, unit and the
+  last 15 journal lines (`helper.bash telegram_unit_failed`, run by
+  `failure-notification@.service`)
 
 ### storage.bash - Storage Operations
 **Dependencies**: None
@@ -76,10 +82,22 @@ load only this file, not the session builders.
 - `hh_gio_umount()` - Unmount device via GIO
 
 ### backup.bash - Backup Functions
-**Dependencies**: None
+**Dependencies**: `rclone`, `restic` (script-private; `helper.bash` commands only)
 **Functions**:
-- `rclone_systemd()` - Run rclone with systemd logging
-- `rclone_to_backup()` - Backup with filters
+- `rclone_systemd()` - Run rclone bisync with systemd logging (`helper.bash rclone_bisync`);
+  first runs `rclone about` on the remotes named in its two paths only, and
+  checks nothing for a local-to-local job
+- `restic_backup <hdd|remote> <target> [--init]` - restic backup of
+  `BACKUP_RESTIC_SOURCE` to `<mountpoint>/restic` (hdd, after `mountpoint -q`)
+  or `rclone:<remote:path>` (remote, after `rclone about`), then
+  `forget --prune` with the kind's retention. `--init` creates a missing
+  repository; without it a missing repository is an error
+  (`helper.bash restic_backup ...`)
+- `restic_check <hdd|remote> <target>` - `restic check --read-data-subset=5%`
+  (`helper.bash restic_check ...`)
+
+Settings (`BACKUP_RESTIC_*`), the password command and the systemd units:
+[docs/systemd-services.md](../../docs/systemd-services.md#restic-backups).
 
 ### utils.bash - Utility Functions
 **Dependencies**: None

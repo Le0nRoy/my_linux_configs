@@ -131,3 +131,67 @@ function todoist_start() {
     fi
     return 1
 }
+
+# ----------------------------------------------------------------------------
+# Telegram notifications (failure-notification@.service). The bot token and
+# the chat id live in the login keyring:
+#   secret-tool store --label='telegram-bot token' service telegram-bot key token
+#   secret-tool store --label='telegram-bot chat_id' service telegram-bot key chat_id
+# ----------------------------------------------------------------------------
+
+TELEGRAM_MAX_MESSAGE=4096
+TELEGRAM_CUT_MARK="[...]"
+TELEGRAM_JOURNAL_LINES=15
+
+function telegram_notify() {
+    # Send <text> to the configured Telegram chat. A missing secret-tool,
+    # locked keyring or missing secret is a warning, not an error (status
+    # 0), so callers never fail because Telegram is not set up. The token
+    # reaches curl on stdin (--config -), never in argv or output.
+    # Usage: telegram_notify <text>
+    if (($# != 1)) || [[ -z "$1" ]]; then
+        echo "telegram_notify: usage: helper.bash telegram_notify <text>" >&2
+        return 2
+    fi
+    local text="$1" token chat_id
+    token="$(secret-tool lookup service telegram-bot key token 2> /dev/null)" || token=""
+    chat_id="$(secret-tool lookup service telegram-bot key chat_id 2> /dev/null)" || chat_id=""
+    if [[ -z "${token}" || -z "${chat_id}" ]]; then
+        echo "telegram_notify: no bot token or chat id from the keyring (secret-tool missing, keyring locked or secret not stored); skipping Telegram" >&2
+        return 0
+    fi
+    # Also keeps quotes and backslashes out of the curl config line.
+    if [[ ! "${token}" =~ ^[0-9]+:[A-Za-z0-9_-]+$ ]]; then
+        echo "telegram_notify: the stored bot token is not in the '<digits>:<letters>' form; skipping Telegram" >&2
+        return 0
+    fi
+    if ((${#text} > TELEGRAM_MAX_MESSAGE)); then
+        text="${text:0:TELEGRAM_MAX_MESSAGE - ${#TELEGRAM_CUT_MARK}}${TELEGRAM_CUT_MARK}"
+    fi
+    # printf is a builtin: the token is never in a process's argv.
+    if ! printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "${token}" |
+        curl --config - --silent --show-error --fail --max-time 10 --output /dev/null \
+            --data-urlencode "chat_id=${chat_id}" --data-urlencode "text=${text}"; then
+        echo "telegram_notify: sending the Telegram message failed" >&2
+        return 1
+    fi
+}
+
+function telegram_unit_failed() {
+    # Tell Telegram that a systemd user unit failed: host, unit and the end
+    # of its journal. Long journals lose their oldest part, not the error.
+    # Usage: telegram_unit_failed <unit>
+    if (($# != 1)) || [[ -z "$1" ]]; then
+        echo "telegram_unit_failed: usage: helper.bash telegram_unit_failed <unit>" >&2
+        return 2
+    fi
+    local unit="$1" header log room
+    header="${HOSTNAME}: systemd unit '${unit}' failed"$'\n\n'
+    log="$(journalctl --user -u "${unit}" -n "${TELEGRAM_JOURNAL_LINES}" --no-pager 2>&1)" ||
+        log="(journalctl --user -u ${unit} failed: ${log})"
+    room=$((TELEGRAM_MAX_MESSAGE - ${#header}))
+    if ((${#log} > room)); then
+        log="${TELEGRAM_CUT_MARK}${log:${#log} - room + ${#TELEGRAM_CUT_MARK}}"
+    fi
+    telegram_notify "${header}${log}"
+}

@@ -5,3 +5,7 @@ After=network.target
 [Service]
 Type=simple
 ExecStart=/usr/bin/notify-send --urgency=critical --expire-time=5000 "'%i' systemd unit has failed. Use 'journalctl --user-unit=%i' to see details"
+# Telegram as well, also when the desktop notification fails (no graphical
+# session). ExecStopPost runs either way; "-" keeps a Telegram problem from
+# failing this unit. Skipped with a warning while no token is stored.
+ExecStopPost=-/usr/bin/bash ${HOME}/bin/helper.bash telegram_unit_failed %i

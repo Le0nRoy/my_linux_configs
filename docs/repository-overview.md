@@ -158,6 +158,7 @@ See: [bin/helper/README.md](../bin/helper/README.md)
 User-level systemd services for automation:
 
 - rclone bisync services (cloud backup)
+- restic backup and check services (remote repository; HDD backups by hand)
 - Syncthing file synchronization
 - SSHFS mount management
 - YouTube playlist downloader

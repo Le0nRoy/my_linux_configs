@@ -24,6 +24,9 @@ TEST_FILES=(
     test_polybar_chezmoi_widget.bash
     test_i3_workspaces.bash
     test_helper_todoist.bash
+    test_helper_rclone_bisync.bash
+    test_helper_restic.bash
+    test_helper_telegram.bash
 )
 
 usage() {
